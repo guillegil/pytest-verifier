@@ -247,7 +247,7 @@ class TestRecordedLocation:
         exec(compile(source, "/b/test_x.py", "exec"), second)
         code = first["test_x"].__code__
         assert code == second["test_x"].__code__
-        location, called_from = second["test_x"](lambda: locate(None, FunctionCode({code})))
+        location, called_from, _ = second["test_x"](lambda: locate(None, FunctionCode({code})))
         assert location is not None and called_from is None
         assert first["test_x"](lambda: locate(None, FunctionCode({code})))[1] == "/a/test_x.py:2"
 
@@ -280,7 +280,7 @@ class TestRecordedLocation:
             return library["wrapper"](lambda: locate(rootdir, test))
 
         for filename in ("/outside/lib.py", os.path.join(root, ".venv", "site-packages", "x.py")):
-            location, called_from = sites(filename, root, wrapper=True)
+            location, called_from, _ = sites(filename, root, wrapper=True)
             assert (location or "").startswith("test_locations.py:") and called_from is None
             called_from = sites(filename, root, wrapper=False)[1]
             assert called_from == display_path(filename, root) + ":2"
@@ -383,6 +383,149 @@ class TestRecordedLocation:
         path, line = split(record["location"]) or ("", 0)
         assert os.path.isabs(path) and os.path.samefile(path, __file__)
         assert line > 0
+
+
+class TestCalledVia:
+    """The calls between the test function and the line that made a check (stepdoc places a
+    check made in a helper of a helper in the step that helper opened)."""
+
+    def test_helpers_that_call_helpers(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            helpers="""
+            def level3(verify, w):
+                verify.equal(w, 5, name="deep")
+
+            def level2(verify, w):
+                level3(verify, w)
+
+            def level1(verify, w):
+                verify.equal(w, 5, name="one")
+                level2(verify, w)
+            """,
+            test_nested="""
+            from helpers import level1, level2
+
+            def test_nested(verify):
+                verify.equal(5, 5, name="body")
+                level1(verify, 5)
+                level2(verify, 5)
+            """,
+        )
+        pytester.syspathinsert()
+        body, one, deep, deep2 = _records(pytester)["test_nested"]
+        assert "called_via" not in body and "called_via" not in one  # no call in between
+        assert one["called_from"] == "test_nested.py:5"
+        assert (deep["location"], deep["called_from"]) == ("helpers.py:2", "test_nested.py:5")
+        assert deep["called_via"] == ["helpers.py:9", "helpers.py:5"]  # outermost first
+        assert (deep2["called_from"], deep2["called_via"]) == ("test_nested.py:6", ["helpers.py:5"])
+
+    def test_methods_calling_methods(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_methods="""
+            class Bench:
+                def __init__(self, verify):
+                    self.verify = verify
+
+                def top(self):
+                    self.mid()
+
+                def mid(self):
+                    self.low()
+
+                def low(self):
+                    self.verify.is_true(True, name="low")
+
+            def test_methods(verify):
+                Bench(verify).top()
+            """
+        )
+        [record] = _records(pytester)["test_methods"]
+        assert record["location"] == "test_methods.py:12"
+        assert record["called_from"] == "test_methods.py:15"
+        assert record["called_via"] == ["test_methods.py:6", "test_methods.py:9"]
+
+    def test_lazy_children_skip_this_packages_frames(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_lazy="""
+            def inner(verify, x):
+                return verify.equal(x, 1, name="item")
+
+            def outer(verify):
+                return verify.all_satisfy([1], lambda x: inner(verify, x), name="items")
+
+            def test_lazy(verify):
+                outer(verify)
+            """
+        )
+        [items] = _records(pytester)["test_lazy"]
+        assert (items["location"], items["called_from"]) == ("test_lazy.py:5", "test_lazy.py:8")
+        assert "called_via" not in items
+        [item] = items["child_checks"]
+        assert item["location"] == "test_lazy.py:2"
+        assert item["called_via"] == ["test_lazy.py:5"]  # the lambda's line, once
+
+    def test_fixtures_and_their_helpers(self, pytester: pytest.Pytester) -> None:
+        pytester.makeconftest(
+            """
+            import pytest
+
+            def deep(verify, when):
+                verify.equal(1, 1, name=when)
+
+            def middle(verify, when):
+                deep(verify, when)
+
+            @pytest.fixture
+            def psu(verify):
+                middle(verify, "setup")
+                verify.equal(1, 1, name="direct")
+                yield
+                middle(verify, "teardown")
+            """
+        )
+        pytester.makepyfile(test_fixture="def test_it(psu):\n    pass\n")
+        setup, direct, teardown = _records(pytester)["test_it"]
+        assert setup["location"] == teardown["location"] == "conftest.py:4"
+        assert "called_from" not in setup and "called_from" not in teardown
+        assert setup["called_via"] == ["conftest.py:11", "conftest.py:7"]
+        assert teardown["called_via"] == ["conftest.py:14", "conftest.py:7"]
+        assert "called_via" not in direct
+
+    def test_recursion_is_bounded(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_recursion="""
+            def down(verify, n):
+                if n:
+                    return down(verify, n - 1)
+                verify.is_true(True, name="bottom")
+
+            def test_recursion(verify):
+                down(verify, 300)
+            """
+        )
+        [record] = _records(pytester)["test_recursion"]
+        assert record["location"] == "test_recursion.py:4"
+        assert "called_from" not in record  # the test is further away than the search goes
+        assert record["called_via"] == ["test_recursion.py:3"]  # a line in a row, once
+
+    def test_a_copy_recorded_elsewhere_drops_the_chain(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_copy="""
+            def inner(verify):
+                return verify.equal(1, 1, name="c")
+
+            def outer(verify):
+                return inner(verify)
+
+            def test_copy(verify):
+                check = outer(verify)
+                verify.record(dict(check))
+            """
+        )
+        made, copy = _records(pytester)["test_copy"]
+        assert made["called_via"] == ["test_copy.py:5"]
+        assert copy["location"] == "test_copy.py:9"
+        assert "called_via" not in copy and "called_from" not in copy
 
 
 class TestDisplayPath:

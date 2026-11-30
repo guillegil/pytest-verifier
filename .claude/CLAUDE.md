@@ -141,6 +141,8 @@ class CheckDescriptor(TypedDict, total=False):
     phase: str               # Fixture only: "setup", "call" or "teardown"
     location: str            # Fixture only: "path:line" that made it, rootdir-relative, "/"
     called_from: str         # Fixture only: test function line that led to it, if another
+    called_via: list[str]    # Fixture only: lines of the calls between called_from (or the
+                             #   outermost project frame) and location, outermost first
     section: list[str]       # Fixture only: titles of the verify.section blocks, if any
     error: str               # Why the check could not be evaluated (it then fails)
     actual: Any              # Check-type-specific
@@ -165,7 +167,9 @@ class CheckDescriptor(TypedDict, total=False):
    - Record a copy with `passed`, `detail`, `phase`, `location` (first frame outside the
      package; `called_from` when that is not the test function and the test function is on the
      stack, unless the frame found is installed or outside code that runs the test, such as
-     pytest-bdd's generated test, not code in the test module), `section` (the titles of the
+     pytest-bdd's generated test, not code in the test module), `called_via` (the project's
+     frames between them, outermost first, consecutive repeats once, within the 100-frame
+     search; without the test function, up to the first installed frame), `section` (the titles of the
      `verify.section` blocks the recording code is in: a `ContextVar` keyed by the run, so
      asyncio tasks inherit it and threads start outside it) and JSON-safe snapshots of the
      values

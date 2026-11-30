@@ -3,7 +3,9 @@
 The fixture stores the first caller outside this package as the check's ``location``
 (``"path:line"``, relative to the rootdir). When that caller is not the test function itself,
 for example a helper or a lazy child, it also stores ``called_from``: the line of the test
-function that led to it, when the test function is on the stack.
+function that led to it, when the test function is on the stack. When helpers call helpers, it
+stores ``called_via`` as well: the lines of the calls in between, outermost first, so a reader
+can tell which of them a block (such as a stepdoc step) opened in a helper contains.
 """
 from __future__ import annotations
 
@@ -11,17 +13,18 @@ import functools
 import os
 import sys
 from types import CodeType, FrameType, TracebackType
-from typing import AbstractSet, Mapping, Optional, Tuple
+from typing import AbstractSet, List, Mapping, Optional, Tuple
 
 _PACKAGE = __name__.partition(".")[0]
 
 #: How many frames past the caller to search for the test function.
 _SEARCH_DEPTH = 100
 
-#: ``(location, called_from)``; either can be ``None``.
-Site = Tuple[Optional[str], Optional[str]]
+#: ``(location, called_from, called_via)``; the first two can be ``None``, the last is empty
+#: when no other frame of the project's code led from ``called_from`` to ``location``.
+Site = Tuple[Optional[str], Optional[str], Tuple[str, ...]]
 
-NOWHERE: Site = (None, None)
+NOWHERE: Site = (None, None, ())
 
 
 def ours(frame: FrameType) -> bool:
@@ -99,7 +102,15 @@ class FunctionCode:
 
 
 def locate(rootdir: Optional[str], test: FunctionCode) -> Site:
-    """The site of the check being recorded now. Never raises."""
+    """The site of the check being recorded now. Never raises.
+
+    ``called_via`` holds the lines of the frames between ``called_from`` and ``location``,
+    outermost first, leaving out this package's frames and installed or outside code. Without
+    the test function on the stack (a fixture, or a test function that is not known), it holds
+    the frames of the project's code that led to ``location``, up to the first installed one.
+    Either way at most :data:`_SEARCH_DEPTH` frames are read, so recursion cannot make it grow
+    without limit.
+    """
     try:
         frame: Optional[FrameType] = sys._getframe(1)
         while frame is not None and ours(frame):
@@ -107,24 +118,49 @@ def locate(rootdir: Optional[str], test: FunctionCode) -> Site:
         if frame is None:
             return NOWHERE
         location = _where(frame, rootdir)
-        if not test or test.matches(frame.f_code):
-            return location, None
+        if test and test.matches(frame.f_code):
+            return location, None, ()
+        via: List[str] = []  # innermost first
+        bounded: Optional[int] = None  # len(via) at the first installed frame
         outer = frame.f_back
         for _ in range(_SEARCH_DEPTH):
             if outer is None:
                 break
-            if test.matches(outer.f_code):
+            if test and test.matches(outer.f_code):
                 called_from = _where(outer, rootdir)
                 if called_from == location or (
                     id(outer.f_code) in test.wrappers and _is_library(called_from, rootdir)
                 ):
                     # The same line (a lambda), or library code that runs the test.
-                    return location, None
-                return location, called_from
+                    return location, None, ()
+                return location, called_from, _chain(via, location, called_from)
+            if not ours(outer):
+                site = _where(outer, rootdir)
+                if not _is_library(site, rootdir):
+                    via.append(site)
+                elif bounded is None:
+                    bounded = len(via)
+                    if not test:
+                        break  # nothing to search for past the code that runs the project's
             outer = outer.f_back
-        return location, None
+        # No test function found: the project's frames up to the code that runs them.
+        return location, None, _chain(via[:bounded], location, None)
     except Exception:  # pragma: no cover - a location must never break a check
         return NOWHERE
+
+
+def _chain(via: List[str], location: str, called_from: Optional[str]) -> Tuple[str, ...]:
+    """*via* (innermost first) outermost first. A line repeated next to itself (a lambda and
+    the call it is written in, a recursive call) is kept once, and so are the ends."""
+    chain: List[str] = []
+    for site in reversed(via):
+        if not chain or chain[-1] != site:
+            chain.append(site)
+    while chain and chain[-1] == location:
+        chain.pop()
+    while chain and chain[0] == called_from:
+        chain.pop(0)
+    return tuple(chain)
 
 
 def raised_at(traceback: Optional[TracebackType], rootdir: Optional[str]) -> Optional[str]:
