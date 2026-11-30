@@ -43,8 +43,8 @@ class CheckDescriptor(_CheckIdentity, total=False):
     can be evaluated later. Descriptors recorded by the ``verify`` fixture are already judged:
     they carry ``passed``, a rendered ``detail``, an ``error`` when the check could not be
     evaluated, the test ``phase`` they were made in (``"setup"``, ``"call"`` or
-    ``"teardown"``), where they were made (``location``, and ``called_from`` when a helper made
-    them), the titles of the ``verify.section`` blocks they were made in (``section``), and
+    ``"teardown"``), where they were made (``location``, ``called_from`` when a helper made
+    them, and ``called_via`` when helpers called helpers), the titles of the ``verify.section`` blocks they were made in (``section``), and
     JSON-safe snapshots of the checked values.
 
     ``note`` holds the text given as ``note=`` (stripped; absent when none or blank), and
@@ -84,6 +84,10 @@ class CheckDescriptor(_CheckIdentity, total=False):
     location: str
     #: ``"path:line"`` in the test function that led to it, when that is another line.
     called_from: str
+    #: ``"path:line"`` of each call between ``called_from`` (or, outside the test function,
+    #: the outermost frame of the project's code) and ``location``, outermost first; only when
+    #: there is one.
+    called_via: List[str]
     #: The titles of the ``verify.section`` blocks it was recorded in, outermost first.
     section: List[str]
 

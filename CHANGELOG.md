@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Recorded checks made by a helper that another helper called have `called_via`: the
+  `"path:line"` of each call between the test function's line (`called_from`) and the line that
+  made the check (`location`), outermost first (`["tests/helpers.py:9", "tests/helpers.py:5"]`).
+  Checks made by a fixture's helpers list the fixture's lines there. A line repeated in a row (a
+  recursive call, a lambda and the call it is written in) is listed once, and the chain is read
+  within the same 100 frames as `called_from`. With it, stepdoc places a check made in a helper
+  of a helper in the step that helper opened, instead of outside every step, so nested helpers
+  no longer have to be flattened. Readers must not require the key, like `called_from`.
+
 - `all_satisfy` records `items_name`, the source text of its `items` argument (`waveforms`),
   and `item_name`, the name of the factory's parameter (`w` in `lambda w: ...`), each only when
   known (no source: no `items_name`; a bound method or `functools.partial` factory: no

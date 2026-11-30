@@ -81,6 +81,7 @@ def pytest_sessionfinish(session):
 | `error` | Only when the check could not be evaluated: the exception, e.g. `"TypeError: ..."` |
 | `phase` | `"setup"`, `"call"` or `"teardown"`: the test phase that made it |
 | `location`, `called_from` | `"tests/test_psu.py:9"`, relative to the rootdir; `called_from` only when a helper made it. A check that was never recorded (a `checks` or hand-built child of a composite) has neither; `verify.record` gives it a `location` |
+| `called_via` | Only when helpers called helpers: the `"path:line"` of each call between `called_from` (or a fixture's own line) and `location`, outermost first; a line repeated in a row once |
 | `section` | Only for a check recorded in `verify.section` blocks: their titles, outermost first (`["3V3", "Load"]`) |
 | values | Per type: `actual`, `expected`, `units`, `abs_tol`, `rel_tol`, `threshold`, `low`, `high`, `inclusive`, `haystack`, `needle`, `pattern`, `flags`, `expected_type`, `actual_length`, `msg` ... as JSON-safe snapshots: tuples become lists; sets, bytes, enums, `Decimal`, NaN, dicts with non-text keys and other objects become their repr text (`"Decimal('0.1')"`, `"nan"`). `units` given as a `str` enum member is stored as its text. A value of more than 10,000 items becomes shortened repr text, and `length` keeps only a preview of `actual` (repr text past 100 items, text cut at 240 characters): read `actual_length` |
 

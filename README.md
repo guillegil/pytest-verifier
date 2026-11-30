@@ -959,9 +959,12 @@ It returns a new list of the checks the test recorded, in order. The checks are 
 ones, not copies, so treat them as read-only. Each one is a plain dict with
 `passed`, `detail`, `phase` (`"setup"`, `"call"` or `"teardown"`, the test phase that made
 it) and `location` (`"tests/test_psu.py:3"`, where it was made, relative to the rootdir). When
-a helper made the check, `called_from` holds the line of the test function that led to it, and
-a check made in a `verify.section` has the titles in `section` (`["3V3", "Load"]`). A check
-made with [operand names](https://github.com/guillegil/pytest-verifier#operand-names) has
+a helper made the check, `called_from` holds the line of the test function that led to it. When
+helpers call helpers, `called_via` lists the lines of the calls in between, outermost first
+(`["tests/helpers.py:9", "tests/helpers.py:5"]`); a check made by a fixture's helpers lists the
+fixture's lines there. With these, a plugin can tell which block of a helper (a stepdoc step,
+say) a check made deeper down belongs to. A check made in a `verify.section` has the titles in
+`section` (`["3V3", "Load"]`). A check made with [operand names](https://github.com/guillegil/pytest-verifier#operand-names) has
 `actual_name`, `expected_name` and, when known, `actual_name_symbolic` and
 `expected_name_symbolic`. Each
 check holds JSON-safe copies of the checked values taken when the check was made, so

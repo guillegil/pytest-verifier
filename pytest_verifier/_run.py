@@ -593,16 +593,19 @@ class _Section:
 
 def _stamp(record: CheckDescriptor, site: Site, phase: str, section: Tuple[str, ...]) -> None:
     """Set where *record* was made: its phase, site and sections."""
-    location, called_from = site
+    location, called_from, called_via = site
     record["phase"] = phase
     # A copy of another record brings that record's site and section; this one may have none.
     record.pop("location", None)
     record.pop("called_from", None)
+    record.pop("called_via", None)
     record.pop("section", None)
     if location is not None:
         record["location"] = location
     if called_from is not None:
         record["called_from"] = called_from
+    if called_via:
+        record["called_via"] = list(called_via)
     if section:
         record["section"] = list(section)
 
